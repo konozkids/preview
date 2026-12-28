@@ -1,0 +1,32 @@
+/* عامل خدمة كنوز: الصفحة من الشبكة أولًا (لتصل التحديثات)، والصوت والأيقونات من الذاكرة أولًا (للعمل دون إنترنت).
+   بيانات الأطفال لا تمر من هنا أبدًا؛ التقدّم الكامل في localStorage وIndexedDB، وملخّصه فقط يُرسل لـ Firestore (cloud.js). غيّر VERSION عند كل نشر. */
+const VERSION = 'kzprev-v0.7.1';
+const SFX = ['open','tap','select','correct','wrong','points','star','win','badge','chest','lesson','levelup','match','gamewin','daily','achieve'].map((n) => 'audio/sfx/' + n + '.mp3');
+const SHELL = ['app.html', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'audio/narration/manifest.json', 'audio/quran/manifest.json'].concat(SFX);
+self.addEventListener('install', (e) => { e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
+self.addEventListener('activate', (e) => {
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.indexOf('kzprev-') === 0 && k !== VERSION).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+});
+self.addEventListener('fetch', (e) => {
+  const r = e.request; if (r.method !== 'GET') return;
+  const u = new URL(r.url); if (u.origin !== location.origin) return;
+  if (/\.html$/.test(u.pathname) && !u.pathname.endsWith('app.html')) return; // لوحة الإدارة وسياسة الخصوصية: من الشبكة دائمًا، ولا تُخزَّن مكان التطبيق
+  const isPage = r.mode === 'navigate' || u.pathname.endsWith('/') || u.pathname.endsWith('app.html');
+  if (isPage) {
+    e.respondWith(fetch(r, { cache: 'no-cache' }).then((res) => { if (res.ok) { const cp = res.clone(); caches.open(VERSION).then((c) => c.put('app.html', cp)); } return res; })
+      .catch(() => caches.match('app.html')));
+    return;
+  }
+  if (u.pathname.endsWith('manifest.json')) {
+    e.respondWith(fetch(r, { cache: 'no-cache' }).then((res) => { if (res.ok) { const cp = res.clone(); caches.open(VERSION).then((c) => c.put(r, cp)); } return res; })
+      .catch(() => caches.match(r, { ignoreSearch: true }).then((hit) => hit || new Response('{}', { headers: { 'Content-Type': 'application/json' } }))));
+    return;
+  }
+  if (/\/audio\/samples\//.test(u.pathname)) { e.respondWith(fetch(r).catch(() => caches.match(r))); return; } // العينات تتغير: من الشبكة أولًا
+  // الملفات الصوتية (الراوي والتلاوة) في ذاكرة منفصلة لا تُمسح عند تحديث التطبيق
+  const bucket = /\/audio\/(narration|quran|samples)\//.test(u.pathname) ? 'kzprev-audio-v1' : VERSION;
+  e.respondWith(caches.match(r, { ignoreSearch: true }).then((hit) => hit || fetch(r).then((res) => {
+    if (res.ok && res.status === 200) { const cp = res.clone(); caches.open(bucket).then((c) => c.put(r, cp)); }
+    return res;
+  })));
+});
